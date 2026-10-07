@@ -1,0 +1,526 @@
+//version=1.0.0
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Web Serial Polyfill for Android / WebUSB compatibility -->
+  <script src="https://cdn.jsdelivr.net/npm/web-serial-polyfill@latest/dist/web-serial-polyfill.min.js"></script>
+  <title>ESP32 Multi-Flasher (Web Serial)</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, monospace;
+    }
+    body {
+      background: #121212;
+      color: #e0e0e0;
+      margin: 0;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    h1 {
+      font-weight: 400;
+      letter-spacing: 0.5px;
+      margin-bottom: 0.25rem;
+    }
+    .subtitle {
+      color: #9e9e9e;
+      margin-bottom: 2rem;
+      font-size: 0.9rem;
+    }
+    .card {
+      background: #1e1e1e;
+      border-radius: 12px;
+      padding: 1.5rem;
+      width: 100%;
+      max-width: 1100px;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    button {
+      background: #2b2b2b;
+      color: #e0e0e0;
+      border: 1px solid #3a3a3a;
+      padding: 0.6rem 1.2rem;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.95rem;
+      transition: background 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) {
+      background: #3a3a3a;
+      border-color: #5a5a5a;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: #1a73e8;
+      border-color: #1a73e8;
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #2b7de9;
+      border-color: #2b7de9;
+    }
+    button.danger {
+      background: #c5221f;
+      border-color: #c5221f;
+      color: #fff;
+    }
+    input[type="file"] {
+      color: #b0b0b0;
+      font-size: 0.9rem;
+    }
+    #device-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    .device-card {
+      background: #252525;
+      border-radius: 10px;
+      padding: 1rem;
+      border: 1px solid #333;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .device-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .device-name {
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: #f0f0f0;
+    }
+    .device-status {
+      font-size: 0.8rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 20px;
+      background: #333;
+      color: #aaa;
+    }
+    .device-status.connected { background: #1e3a2e; color: #6ee7b7; }
+    .device-status.flashing { background: #3a2e1e; color: #fbbf24; }
+    .device-status.success { background: #1e3a2e; color: #34d399; }
+    .device-status.error { background: #3a1e1e; color: #f87171; }
+    .progress-wrap {
+      background: #333;
+      border-radius: 6px;
+      height: 8px;
+      overflow: hidden;
+      width: 100%;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #1a73e8, #60a5fa);
+      border-radius: 6px;
+      transition: width 0.2s ease;
+    }
+    .device-meta {
+      font-size: 0.75rem;
+      color: #888;
+      display: flex;
+      justify-content: space-between;
+    }
+    #log {
+      background: #0a0a0a;
+      border: 1px solid #2a2a2a;
+      border-radius: 8px;
+      padding: 1rem;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.8rem;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      color: #b0b0b0;
+      margin-top: 1rem;
+    }
+    .warning {
+      color: #fbbf24;
+      font-size: 0.8rem;
+      margin-top: 0.5rem;
+    }
+    #file-info {
+      font-size: 0.85rem;
+      color: #9e9e9e;
+      margin-left: 0.5rem;
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .max-devices {
+      font-size: 0.8rem;
+      color: #9e9e9e;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>ESP32 Multi-Flasher</h1>
+  <p class="subtitle">Flash up to 10 ESP32 devices simultaneously via Web Serial</p>
+
+  <!-- Firmware Selection -->
+  <div class="card">
+    <div class="header-row">
+      <div class="row" style="margin:0;">
+        <input type="file" id="firmware-input" accept=".bin">
+        <span id="file-info">No file selected</span>
+      </div>
+      <span class="max-devices" id="device-count-label">0 / 10 devices</span>
+    </div>
+    <div class="warning">
+      ⚠️ Only <strong>.bin</strong> files are supported. For <strong>.elf</strong> files, convert first:
+      <code>esptool.py --chip esp32 elf2image firmware.elf</code>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="card">
+    <div class="row">
+      <button id="add-device-btn" class="primary">➕ Add Device</button>
+      <button id="flash-all-btn" class="primary" disabled>⚡ Flash All Devices</button>
+      <button id="disconnect-all-btn" class="danger" disabled>✕ Disconnect All</button>
+    </div>
+    <div id="device-list"></div>
+  </div>
+
+  <!-- Log -->
+  <div class="card" style="padding:0; background:transparent; box-shadow:none;">
+    <div id="log"></div>
+  </div>
+
+  <!-- Main Script as ES Module -->
+  <script type="module">
+    // Import the classes directly from the CDN using ES Modules
+    import { ESPLoader, Transport } from 'https://cdn.jsdelivr.net/npm/esptool-js@0.7.0/+esm';
+
+    // ============================================================
+    //  ESP32 Multi-Flasher Configuration
+    // ============================================================
+    const MAX_DEVICES = 10;
+    
+    // IMPORTANT: Lowered baud rate for Android/WebUSB stability.
+    // If you are on PC and want faster flashing, you can change this to 460800 or 921600.
+    const DEFAULT_BAUD = 115200; 
+    
+    // For merged binary, address is 0x0000. For standalone firmware.bin, it is 0x10000.
+    const FIRMWARE_ADDRESS = 0x0000; 
+
+    // ---- DOM refs ----
+    const firmwareInput   = document.getElementById('firmware-input');
+    const fileInfo        = document.getElementById('file-info');
+    const addDeviceBtn    = document.getElementById('add-device-btn');
+    const flashAllBtn     = document.getElementById('flash-all-btn');
+    const disconnectAllBtn= document.getElementById('disconnect-all-btn');
+    const deviceListEl    = document.getElementById('device-list');
+    const logEl           = document.getElementById('log');
+    const deviceCountLabel= document.getElementById('device-count-label');
+
+    // ---- State ----
+    let firmwareData = null;          // Uint8Array of the .bin file
+    const devices = [];               // Array of device objects
+
+    // ---- Logging ----
+    function log(msg, type = 'info') {
+      const ts = new Date().toLocaleTimeString();
+      const prefix = type === 'error' ? '❌' : type === 'success' ? '✅' : 'ℹ️';
+      logEl.textContent += `[${ts}] ${prefix} ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    // ---- Firmware file handling ----
+    firmwareInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) {
+        firmwareData = null;
+        fileInfo.textContent = 'No file selected';
+        updateFlashButton();
+        return;
+      }
+
+      if (!file.name.endsWith('.bin')) {
+        log('Only .bin files are supported. Convert .elf first using esptool.py elf2image.', 'error');
+        firmwareData = null;
+        fileInfo.textContent = 'Invalid file type (need .bin)';
+        updateFlashButton();
+        return;
+      }
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        firmwareData = new Uint8Array(arrayBuffer);
+        fileInfo.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+        log(`Loaded firmware: ${file.name} (${file.size} bytes)`);
+        updateFlashButton();
+      } catch (err) {
+        log(`Failed to read file: ${err.message}`, 'error');
+        firmwareData = null;
+        fileInfo.textContent = 'Error reading file';
+        updateFlashButton();
+      }
+    });
+
+    // ---- UI updates ----
+    function updateDeviceCount() {
+      deviceCountLabel.textContent = `${devices.length} / ${MAX_DEVICES} devices`;
+    }
+
+    function updateFlashButton() {
+      flashAllBtn.disabled = !(firmwareData && devices.length > 0);
+      disconnectAllBtn.disabled = devices.length === 0;
+    }
+
+    function renderDeviceList() {
+      deviceListEl.innerHTML = '';
+      devices.forEach((dev, idx) => {
+        const card = document.createElement('div');
+        card.className = 'device-card';
+        card.innerHTML = `
+          <div class="device-header">
+            <span class="device-name">${escapeHtml(dev.name)}</span>
+            <span class="device-status ${dev.statusClass}">${dev.statusText}</span>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-bar" id="progress-${idx}" style="width:${dev.progress}%"></div>
+          </div>
+          <div class="device-meta">
+            <span>Chip: ${dev.chip || '—'}</span>
+            <span>${dev.progress}%</span>
+          </div>
+        `;
+        deviceListEl.appendChild(card);
+      });
+      updateDeviceCount();
+      updateFlashButton();
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // ---- Add a device ----
+    async function addDevice() {
+      if (devices.length >= MAX_DEVICES) {
+        log(`Maximum of ${MAX_DEVICES} devices reached.`, 'error');
+        return;
+      }
+
+      addDeviceBtn.disabled = true;
+      try {
+        // Request a port from the user
+        const port = await navigator.serial.requestPort();
+        const info = port.getInfo();
+
+        // Give it a friendly name based on USB VID/PID
+        const vid = info.usbVendorId ? '0x' + info.usbVendorId.toString(16).padStart(4, '0') : '—';
+        const pid = info.usbProductId ? '0x' + info.usbProductId.toString(16).padStart(4, '0') : '—';
+        const name = `ESP32 (${vid}:${pid})`;
+
+        const device = {
+          port,
+          transport: null,
+          loader: null,
+          name,
+          chip: null,
+          statusText: 'Connecting…',
+          statusClass: '',
+          progress: 0,
+          connected: false,
+        };
+
+        devices.push(device);
+        renderDeviceList();
+
+        // Create transport & loader, then connect
+        device.transport = new Transport(port, true);
+        device.loader = new ESPLoader({
+          transport: device.transport,
+          baudrate: DEFAULT_BAUD,
+          terminal: {
+            clean() {},
+            writeLine(data) { log(`[${name}] ${data}`); },
+            write(data) { log(`[${name}] ${data}`); },
+          },
+          debugLogging: false,
+        });
+
+        log(`Connecting to ${name}…`);
+        const chip = await device.loader.main();
+        device.chip = chip;
+        device.connected = true;
+        device.statusText = 'Connected';
+        device.statusClass = 'connected';
+        log(`Connected to ${name} — chip: ${chip}`, 'success');
+        renderDeviceList();
+
+      } catch (err) {
+        // Handle user cancellation gracefully
+        if (err.name === 'NotFoundError') {
+          log('Port selection was cancelled by the user.', 'error');
+        } else {
+          log(`Failed to add device: ${err.message}`, 'error');
+        }
+        
+        // Remove the last device if it was pushed but failed
+        const last = devices[devices.length - 1];
+        if (last && !last.connected) {
+          devices.pop();
+          renderDeviceList();
+        }
+      } finally {
+        addDeviceBtn.disabled = devices.length >= MAX_DEVICES;
+      }
+    }
+
+    // ---- Flash a single device ----
+    async function flashDevice(device, idx) {
+      if (!device.connected) return;
+
+      device.statusText = 'Flashing…';
+      device.statusClass = 'flashing';
+      device.progress = 0;
+      renderDeviceList();
+
+      try {
+        const flashOptions = {
+          fileArray: [{ data: firmwareData, address: FIRMWARE_ADDRESS }],
+          flashMode: "dio",
+          flashFreq: "40m",
+          flashSize: "4MB",
+          eraseAll: false,
+          compress: true,
+          reportProgress: (fileIndex, written, total) => {
+            const pct = Math.round((written / total) * 100);
+            device.progress = pct;
+            const bar = document.getElementById(`progress-${idx}`);
+            if (bar) bar.style.width = pct + '%';
+            const card = deviceListEl.children[idx];
+            if (card) {
+              const meta = card.querySelector('.device-meta span:last-child');
+              if (meta) meta.textContent = pct + '%';
+            }
+          },
+        };
+
+        await device.loader.writeFlash(flashOptions);
+        await device.loader.after();
+
+        device.statusText = 'Done';
+        device.statusClass = 'success';
+        device.progress = 100;
+        log(`${device.name} flashed successfully.`, 'success');
+      } catch (err) {
+        device.statusText = 'Error';
+        device.statusClass = 'error';
+        log(`${device.name} flashing failed: ${err.message}`, 'error');
+      }
+      renderDeviceList();
+    }
+
+    // ---- Flash all connected devices (parallel) ----
+    async function flashAll() {
+      if (!firmwareData) {
+        log('No firmware file loaded.', 'error');
+        return;
+      }
+      const connected = devices.filter(d => d.connected);
+      if (connected.length === 0) {
+        log('No connected devices to flash.', 'error');
+        return;
+      }
+
+      flashAllBtn.disabled = true;
+      log(`Starting flash on ${connected.length} device(s)…`);
+
+      // Flash all devices concurrently
+      await Promise.all(
+        connected.map((dev) => {
+          const idx = devices.indexOf(dev);
+          return flashDevice(dev, idx);
+        })
+      );
+
+      log('All flash operations finished.', 'success');
+      flashAllBtn.disabled = false;
+      updateFlashButton();
+    }
+
+    // ---- Disconnect all ----
+    async function disconnectAll() {
+      disconnectAllBtn.disabled = true;
+      for (const dev of devices) {
+        try {
+          if (dev.transport) {
+            if (dev.port && dev.port.close) {
+              await dev.port.close();
+            }
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+      devices.length = 0;
+      renderDeviceList();
+      log('All devices disconnected.');
+      disconnectAllBtn.disabled = true;
+    }
+
+    // ---- Event listeners ----
+    addDeviceBtn.addEventListener('click', addDevice);
+    flashAllBtn.addEventListener('click', flashAll);
+    disconnectAllBtn.addEventListener('click', disconnectAll);
+
+    // ---- Initial state ----
+    renderDeviceList();
+    updateFlashButton();
+
+    // ---- Feature detection ----
+    // Check for native Web Serial OR WebUSB (for the polyfill)
+    if (!navigator.serial && !navigator.usb) {
+      log('Web Serial / WebUSB is not supported in this browser. Please use Chrome or Edge on PC, or Chrome on Android with WebUSB enabled.', 'error');
+      addDeviceBtn.disabled = true;
+    } else if (!navigator.serial && navigator.usb) {
+      log('Web Serial not natively supported. Using WebUSB polyfill for Android compatibility.', 'info');
+    }
+
+    // ---- Handle device disconnection events ----
+    if (navigator.serial && navigator.serial.addEventListener) {
+      navigator.serial.addEventListener('disconnect', (e) => {
+        const idx = devices.findIndex(d => d.port === e.target);
+        if (idx !== -1) {
+          log(`Device ${devices[idx].name} disconnected.`, 'error');
+          devices.splice(idx, 1);
+          renderDeviceList();
+        }
+      });
+    }
+
+    log('Ready. Select a .bin file and add devices.');
+  </script>
+</body>
+</html>
