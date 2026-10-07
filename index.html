@@ -1,13 +1,11 @@
-//version=1.0.0
-
+//version -- 1.0.2
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- Web Serial Polyfill for Android / WebUSB compatibility -->
   <script src="https://cdn.jsdelivr.net/npm/web-serial-polyfill@latest/dist/web-serial-polyfill.min.js"></script>
-  <title>ESP32 Multi-Flasher (Web Serial)</title>
+  <title>ESP32 Multi-Flasher + Serial Monitor</title>
   <style>
     * {
       box-sizing: border-box;
@@ -80,6 +78,15 @@
       background: #c5221f;
       border-color: #c5221f;
       color: #fff;
+    }
+    button.success {
+      background: #0f9d58;
+      border-color: #0f9d58;
+      color: #fff;
+    }
+    button.success:hover:not(:disabled) {
+      background: #0b8043;
+      border-color: #0b8043;
     }
     input[type="file"] {
       color: #b0b0b0;
@@ -175,6 +182,132 @@
       font-size: 0.8rem;
       color: #9e9e9e;
     }
+
+    /* ---- Serial Monitor Modal ---- */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0, 0, 0, 0.75);
+      z-index: 1000;
+      justify-content: center;
+      align-items: center;
+      padding: 2rem;
+    }
+    .modal-overlay.active {
+      display: flex;
+    }
+    .modal-content {
+      background: #1e1e1e;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 900px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.7);
+      border: 1px solid #333;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid #333;
+    }
+    .modal-header h2 {
+      margin: 0;
+      font-weight: 500;
+      font-size: 1.1rem;
+    }
+    .modal-header .controls {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    .modal-header select {
+      background: #2b2b2b;
+      color: #e0e0e0;
+      border: 1px solid #3a3a3a;
+      padding: 0.4rem 0.6rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .modal-close {
+      background: transparent;
+      border: none;
+      color: #9e9e9e;
+      font-size: 1.5rem;
+      cursor: pointer;
+      padding: 0 0.5rem;
+      line-height: 1;
+    }
+    .modal-close:hover {
+      color: #fff;
+      background: transparent;
+    }
+    .monitor-terminal {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1rem 1.5rem;
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: #a8d8a8;
+      background: #0a0a0a;
+      min-height: 300px;
+      max-height: 50vh;
+    }
+    .monitor-terminal .rx { color: #a8d8a8; }
+    .monitor-terminal .tx { color: #60a5fa; }
+    .monitor-terminal .sys { color: #fbbf24; font-style: italic; }
+    .monitor-terminal .err { color: #f87171; }
+    .monitor-input-bar {
+      display: flex;
+      gap: 0.5rem;
+      padding: 1rem 1.5rem;
+      border-top: 1px solid #333;
+      background: #181818;
+      border-radius: 0 0 14px 14px;
+    }
+    .monitor-input-bar input {
+      flex: 1;
+      background: #0a0a0a;
+      color: #e0e0e0;
+      border: 1px solid #3a3a3a;
+      border-radius: 8px;
+      padding: 0.6rem 1rem;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.85rem;
+      outline: none;
+    }
+    .monitor-input-bar input:focus {
+      border-color: #1a73e8;
+    }
+    .monitor-input-bar button {
+      padding: 0.6rem 1.2rem;
+    }
+    .monitor-status-bar {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.5rem 1.5rem;
+      font-size: 0.75rem;
+      color: #666;
+      border-top: 1px solid #222;
+    }
+    .monitor-status-bar .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f87171;
+      margin-right: 0.4rem;
+    }
+    .monitor-status-bar .dot.on {
+      background: #34d399;
+    }
   </style>
 </head>
 <body>
@@ -202,6 +335,7 @@
     <div class="row">
       <button id="add-device-btn" class="primary">➕ Add Device</button>
       <button id="flash-all-btn" class="primary" disabled>⚡ Flash All Devices</button>
+      <button id="serial-monitor-btn" class="success" disabled>📟 Serial Monitor</button>
       <button id="disconnect-all-btn" class="danger" disabled>✕ Disconnect All</button>
     </div>
     <div id="device-list"></div>
@@ -212,36 +346,99 @@
     <div id="log"></div>
   </div>
 
+  <!-- ==================== SERIAL MONITOR MODAL ==================== -->
+  <div class="modal-overlay" id="serial-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>📟 Serial Monitor</h2>
+        <div class="controls">
+          <select id="monitor-device-select">
+            <option value="">-- Select Device --</option>
+          </select>
+          <select id="monitor-baud-select">
+            <option value="9600">9600</option>
+            <option value="19200">19200</option>
+            <option value="38400">38400</option>
+            <option value="57600">57600</option>
+            <option value="115200" selected>115200</option>
+            <option value="230400">230400</option>
+            <option value="460800">460800</option>
+            <option value="921600">921600</option>
+          </select>
+          <button id="monitor-connect-btn" class="success">Connect</button>
+          <button id="monitor-clear-btn">Clear</button>
+          <button class="modal-close" id="monitor-close-btn">&times;</button>
+        </div>
+      </div>
+      <div class="monitor-terminal" id="monitor-terminal">
+        <span class="sys">Serial Monitor ready. Select a device and click Connect.</span>
+      </div>
+      <div class="monitor-input-bar">
+        <input type="text" id="monitor-input" placeholder="Type a command and press Enter..." disabled>
+        <select id="monitor-line-ending" style="background:#2b2b2b;color:#e0e0e0;border:1px solid #3a3a3a;padding:0.6rem;border-radius:8px;font-size:0.85rem;">
+          <option value="\n" selected>Newline</option>
+          <option value="\r\n">CR+LF</option>
+          <option value="\r">Carriage Return</option>
+          <option value="">None</option>
+        </select>
+        <button id="monitor-send-btn" class="primary" disabled>Send</button>
+      </div>
+      <div class="monitor-status-bar">
+        <span><span class="dot" id="monitor-status-dot"></span><span id="monitor-status-text">Disconnected</span></span>
+        <span id="monitor-stats">RX: 0 B | TX: 0 B</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Main Script as ES Module -->
   <script type="module">
-    // Import the classes directly from the CDN using ES Modules
     import { ESPLoader, Transport } from 'https://cdn.jsdelivr.net/npm/esptool-js@0.7.0/+esm';
 
     // ============================================================
-    //  ESP32 Multi-Flasher Configuration
+    //  Configuration
     // ============================================================
     const MAX_DEVICES = 10;
-    
-    // IMPORTANT: Lowered baud rate for Android/WebUSB stability.
-    // If you are on PC and want faster flashing, you can change this to 460800 or 921600.
-    const DEFAULT_BAUD = 115200; 
-    
-    // For merged binary, address is 0x0000. For standalone firmware.bin, it is 0x10000.
-    const FIRMWARE_ADDRESS = 0x0000; 
+    const DEFAULT_BAUD = 115200;
+    const FIRMWARE_ADDRESS = 0x0000;
 
     // ---- DOM refs ----
     const firmwareInput   = document.getElementById('firmware-input');
     const fileInfo        = document.getElementById('file-info');
     const addDeviceBtn    = document.getElementById('add-device-btn');
     const flashAllBtn     = document.getElementById('flash-all-btn');
+    const serialMonitorBtn= document.getElementById('serial-monitor-btn');
     const disconnectAllBtn= document.getElementById('disconnect-all-btn');
     const deviceListEl    = document.getElementById('device-list');
     const logEl           = document.getElementById('log');
     const deviceCountLabel= document.getElementById('device-count-label');
 
+    // ---- Serial Monitor DOM refs ----
+    const serialModal       = document.getElementById('serial-modal');
+    const monitorDeviceSelect = document.getElementById('monitor-device-select');
+    const monitorBaudSelect   = document.getElementById('monitor-baud-select');
+    const monitorConnectBtn   = document.getElementById('monitor-connect-btn');
+    const monitorClearBtn     = document.getElementById('monitor-clear-btn');
+    const monitorCloseBtn     = document.getElementById('monitor-close-btn');
+    const monitorTerminal     = document.getElementById('monitor-terminal');
+    const monitorInput        = document.getElementById('monitor-input');
+    const monitorLineEnding   = document.getElementById('monitor-line-ending');
+    const monitorSendBtn      = document.getElementById('monitor-send-btn');
+    const monitorStatusDot    = document.getElementById('monitor-status-dot');
+    const monitorStatusText   = document.getElementById('monitor-status-text');
+    const monitorStats        = document.getElementById('monitor-stats');
+
     // ---- State ----
-    let firmwareData = null;          // Uint8Array of the .bin file
-    const devices = [];               // Array of device objects
+    let firmwareData = null;
+    const devices = [];
+
+    // ---- Serial Monitor State ----
+    let monitorPort = null;
+    let monitorReader = null;
+    let monitorWriter = null;
+    let monitorKeepReading = false;
+    let monitorRxBytes = 0;
+    let monitorTxBytes = 0;
+    let monitorConnectedDevice = null;
 
     // ---- Logging ----
     function log(msg, type = 'info') {
@@ -260,15 +457,13 @@
         updateFlashButton();
         return;
       }
-
       if (!file.name.endsWith('.bin')) {
-        log('Only .bin files are supported. Convert .elf first using esptool.py elf2image.', 'error');
+        log('Only .bin files are supported.', 'error');
         firmwareData = null;
         fileInfo.textContent = 'Invalid file type (need .bin)';
         updateFlashButton();
         return;
       }
-
       try {
         const arrayBuffer = await file.arrayBuffer();
         firmwareData = new Uint8Array(arrayBuffer);
@@ -291,6 +486,7 @@
     function updateFlashButton() {
       flashAllBtn.disabled = !(firmwareData && devices.length > 0);
       disconnectAllBtn.disabled = devices.length === 0;
+      serialMonitorBtn.disabled = devices.filter(d => d.connected).length === 0;
     }
 
     function renderDeviceList() {
@@ -315,6 +511,7 @@
       });
       updateDeviceCount();
       updateFlashButton();
+      updateMonitorDeviceSelect();
     }
 
     function escapeHtml(str) {
@@ -323,40 +520,43 @@
       return div.innerHTML;
     }
 
+    function updateMonitorDeviceSelect() {
+      const currentVal = monitorDeviceSelect.value;
+      monitorDeviceSelect.innerHTML = '<option value="">-- Select Device --</option>';
+      devices.forEach((dev, idx) => {
+        if (dev.connected) {
+          const opt = document.createElement('option');
+          opt.value = idx;
+          opt.textContent = dev.name;
+          monitorDeviceSelect.appendChild(opt);
+        }
+      });
+      if (currentVal && monitorDeviceSelect.querySelector(`option[value="${currentVal}"]`)) {
+        monitorDeviceSelect.value = currentVal;
+      }
+    }
+
     // ---- Add a device ----
     async function addDevice() {
       if (devices.length >= MAX_DEVICES) {
         log(`Maximum of ${MAX_DEVICES} devices reached.`, 'error');
         return;
       }
-
       addDeviceBtn.disabled = true;
       try {
-        // Request a port from the user
         const port = await navigator.serial.requestPort();
         const info = port.getInfo();
-
-        // Give it a friendly name based on USB VID/PID
         const vid = info.usbVendorId ? '0x' + info.usbVendorId.toString(16).padStart(4, '0') : '—';
         const pid = info.usbProductId ? '0x' + info.usbProductId.toString(16).padStart(4, '0') : '—';
         const name = `ESP32 (${vid}:${pid})`;
 
         const device = {
-          port,
-          transport: null,
-          loader: null,
-          name,
-          chip: null,
-          statusText: 'Connecting…',
-          statusClass: '',
-          progress: 0,
-          connected: false,
+          port, transport: null, loader: null, name, chip: null,
+          statusText: 'Connecting…', statusClass: '', progress: 0, connected: false,
         };
-
         devices.push(device);
         renderDeviceList();
 
-        // Create transport & loader, then connect
         device.transport = new Transport(port, true);
         device.loader = new ESPLoader({
           transport: device.transport,
@@ -377,16 +577,12 @@
         device.statusClass = 'connected';
         log(`Connected to ${name} — chip: ${chip}`, 'success');
         renderDeviceList();
-
       } catch (err) {
-        // Handle user cancellation gracefully
         if (err.name === 'NotFoundError') {
           log('Port selection was cancelled by the user.', 'error');
         } else {
           log(`Failed to add device: ${err.message}`, 'error');
         }
-        
-        // Remove the last device if it was pushed but failed
         const last = devices[devices.length - 1];
         if (last && !last.connected) {
           devices.pop();
@@ -400,20 +596,15 @@
     // ---- Flash a single device ----
     async function flashDevice(device, idx) {
       if (!device.connected) return;
-
       device.statusText = 'Flashing…';
       device.statusClass = 'flashing';
       device.progress = 0;
       renderDeviceList();
-
       try {
         const flashOptions = {
           fileArray: [{ data: firmwareData, address: FIRMWARE_ADDRESS }],
-          flashMode: "dio",
-          flashFreq: "40m",
-          flashSize: "4MB",
-          eraseAll: false,
-          compress: true,
+          flashMode: "dio", flashFreq: "40m", flashSize: "4MB",
+          eraseAll: false, compress: true,
           reportProgress: (fileIndex, written, total) => {
             const pct = Math.round((written / total) * 100);
             device.progress = pct;
@@ -426,10 +617,8 @@
             }
           },
         };
-
         await device.loader.writeFlash(flashOptions);
         await device.loader.after();
-
         device.statusText = 'Done';
         device.statusClass = 'success';
         device.progress = 100;
@@ -442,47 +631,234 @@
       renderDeviceList();
     }
 
-    // ---- Flash all connected devices (parallel) ----
+    // ---- Flash all connected devices ----
     async function flashAll() {
-      if (!firmwareData) {
-        log('No firmware file loaded.', 'error');
-        return;
-      }
+      if (!firmwareData) { log('No firmware file loaded.', 'error'); return; }
       const connected = devices.filter(d => d.connected);
-      if (connected.length === 0) {
-        log('No connected devices to flash.', 'error');
-        return;
-      }
-
+      if (connected.length === 0) { log('No connected devices to flash.', 'error'); return; }
       flashAllBtn.disabled = true;
       log(`Starting flash on ${connected.length} device(s)…`);
-
-      // Flash all devices concurrently
-      await Promise.all(
-        connected.map((dev) => {
-          const idx = devices.indexOf(dev);
-          return flashDevice(dev, idx);
-        })
-      );
-
+      await Promise.all(connected.map((dev) => {
+        const idx = devices.indexOf(dev);
+        return flashDevice(dev, idx);
+      }));
       log('All flash operations finished.', 'success');
       flashAllBtn.disabled = false;
       updateFlashButton();
     }
 
+    // ============================================================
+    //  SERIAL MONITOR FUNCTIONS
+    // ============================================================
+
+    function monitorAppend(text, className = 'rx') {
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = text;
+      monitorTerminal.appendChild(span);
+      monitorTerminal.scrollTop = monitorTerminal.scrollHeight;
+    }
+
+    function monitorUpdateStats() {
+      monitorStats.textContent = `RX: ${monitorRxBytes} B | TX: ${monitorTxBytes} B`;
+    }
+
+    async function monitorConnect() {
+      const idx = monitorDeviceSelect.value;
+      if (idx === '') { monitorAppend('[System] Please select a device first.\n', 'err'); return; }
+      const device = devices[parseInt(idx)];
+      if (!device || !device.connected) { monitorAppend('[System] Device not connected.\n', 'err'); return; }
+
+      // If already monitoring, disconnect first
+      if (monitorPort) await monitorDisconnect();
+
+      const baud = parseInt(monitorBaudSelect.value);
+      try {
+        // The esptool Transport has already opened the port at DEFAULT_BAUD.
+        // We need to close it and reopen at the desired monitor baud.
+        // First, release the esptool transport.
+        if (device.transport) {
+          try { await device.transport.disconnect(); } catch (e) { /* ignore */ }
+        }
+        // Reopen the port at the monitor baud rate
+        await device.port.open({ baudRate: baud });
+
+        monitorPort = device.port;
+        monitorConnectedDevice = device;
+        monitorKeepReading = true;
+        monitorRxBytes = 0;
+        monitorTxBytes = 0;
+        monitorUpdateStats();
+
+        // Get writer for sending
+        monitorWriter = monitorPort.writable.getWriter();
+
+        monitorStatusDot.classList.add('on');
+        monitorStatusText.textContent = `Connected to ${device.name} @ ${baud} baud`;
+        monitorConnectBtn.textContent = 'Disconnect';
+        monitorConnectBtn.classList.remove('success');
+        monitorConnectBtn.classList.add('danger');
+        monitorInput.disabled = false;
+        monitorSendBtn.disabled = false;
+        monitorAppend(`\n[System] Connected to ${device.name} at ${baud} baud.\n`, 'sys');
+
+        // Start read loop
+        monitorReadLoop();
+
+        log(`Serial monitor connected to ${device.name} @ ${baud} baud`, 'success');
+      } catch (err) {
+        monitorAppend(`[System] Failed to connect: ${err.message}\n`, 'err');
+        log(`Serial monitor connect failed: ${err.message}`, 'error');
+      }
+    }
+
+    async function monitorReadLoop() {
+      const textDecoder = new TextDecoderStream();
+      const readableStreamClosed = monitorPort.readable.pipeTo(textDecoder.writable);
+      monitorReader = textDecoder.readable.getReader();
+
+      try {
+        while (monitorKeepReading) {
+          const { value, done } = await monitorReader.read();
+          if (done) break;
+          if (value) {
+            monitorRxBytes += new TextEncoder().encode(value).length;
+            monitorUpdateStats();
+            monitorAppend(value, 'rx');
+          }
+        }
+      } catch (err) {
+        if (monitorKeepReading) {
+          monitorAppend(`\n[System] Read error: ${err.message}\n`, 'err');
+        }
+      } finally {
+        monitorReader.releaseLock();
+        try { await readableStreamClosed; } catch (e) { /* ignore */ }
+      }
+    }
+
+    async function monitorDisconnect() {
+      monitorKeepReading = false;
+
+      // Cancel reader
+      if (monitorReader) {
+        try { await monitorReader.cancel(); } catch (e) { /* ignore */ }
+        monitorReader = null;
+      }
+
+      // Close writer
+      if (monitorWriter) {
+        try { monitorWriter.releaseLock(); } catch (e) { /* ignore */ }
+        monitorWriter = null;
+      }
+
+      // Close port
+      if (monitorPort) {
+        try { await monitorPort.close(); } catch (e) { /* ignore */ }
+        monitorPort = null;
+      }
+
+      monitorConnectedDevice = null;
+      monitorStatusDot.classList.remove('on');
+      monitorStatusText.textContent = 'Disconnected';
+      monitorConnectBtn.textContent = 'Connect';
+      monitorConnectBtn.classList.remove('danger');
+      monitorConnectBtn.classList.add('success');
+      monitorInput.disabled = true;
+      monitorSendBtn.disabled = true;
+      monitorAppend('\n[System] Disconnected.\n', 'sys');
+
+      // Reconnect the esptool transport so the device can still be used for flashing
+      const idx = monitorDeviceSelect.value;
+      if (idx !== '') {
+        const device = devices[parseInt(idx)];
+        if (device && device.connected) {
+          try {
+            device.transport = new Transport(device.port, true);
+            device.loader = new ESPLoader({
+              transport: device.transport,
+              baudrate: DEFAULT_BAUD,
+              terminal: { clean() {}, writeLine(d) { log(`[${device.name}] ${d}`); }, write(d) { log(`[${device.name}] ${d}`); } },
+              debugLogging: false,
+            });
+            await device.loader.main();
+            log(`Reconnected ${device.name} for flashing.`, 'success');
+          } catch (e) {
+            log(`Failed to reconnect ${device.name}: ${e.message}`, 'error');
+          }
+        }
+      }
+    }
+
+    async function monitorSend() {
+      const text = monitorInput.value;
+      if (!text || !monitorWriter) return;
+      const ending = monitorLineEnding.value;
+      const payload = text + ending;
+      try {
+        await monitorWriter.write(new TextEncoder().encode(payload));
+        monitorTxBytes += new TextEncoder().encode(payload).length;
+        monitorUpdateStats();
+        monitorAppend(`> ${text}\n`, 'tx');
+        monitorInput.value = '';
+      } catch (err) {
+        monitorAppend(`[System] Send error: ${err.message}\n`, 'err');
+      }
+    }
+
+    // ---- Serial Monitor event listeners ----
+    serialMonitorBtn.addEventListener('click', () => {
+      updateMonitorDeviceSelect();
+      serialModal.classList.add('active');
+      if (devices.filter(d => d.connected).length > 0) {
+        monitorDeviceSelect.selectedIndex = 1; // auto-select first connected device
+      }
+    });
+
+    monitorCloseBtn.addEventListener('click', async () => {
+      if (monitorPort) await monitorDisconnect();
+      serialModal.classList.remove('active');
+    });
+
+    serialModal.addEventListener('click', async (e) => {
+      if (e.target === serialModal) {
+        if (monitorPort) await monitorDisconnect();
+        serialModal.classList.remove('active');
+      }
+    });
+
+    monitorConnectBtn.addEventListener('click', async () => {
+      if (monitorPort) {
+        await monitorDisconnect();
+      } else {
+        await monitorConnect();
+      }
+    });
+
+    monitorClearBtn.addEventListener('click', () => {
+      monitorTerminal.innerHTML = '<span class="sys">Terminal cleared.</span>\n';
+    });
+
+    monitorSendBtn.addEventListener('click', monitorSend);
+
+    monitorInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        monitorSend();
+      }
+    });
+
+    // ============================================================
+
     // ---- Disconnect all ----
     async function disconnectAll() {
       disconnectAllBtn.disabled = true;
+      if (monitorPort) await monitorDisconnect();
       for (const dev of devices) {
         try {
-          if (dev.transport) {
-            if (dev.port && dev.port.close) {
-              await dev.port.close();
-            }
-          }
-        } catch (e) {
-          // ignore
-        }
+          if (dev.transport) { await dev.transport.disconnect(); }
+          if (dev.port && dev.port.close) { await dev.port.close(); }
+        } catch (e) { /* ignore */ }
       }
       devices.length = 0;
       renderDeviceList();
@@ -500,9 +876,8 @@
     updateFlashButton();
 
     // ---- Feature detection ----
-    // Check for native Web Serial OR WebUSB (for the polyfill)
     if (!navigator.serial && !navigator.usb) {
-      log('Web Serial / WebUSB is not supported in this browser. Please use Chrome or Edge on PC, or Chrome on Android with WebUSB enabled.', 'error');
+      log('Web Serial / WebUSB is not supported in this browser. Please use Chrome or Edge on PC, or Chrome on Android.', 'error');
       addDeviceBtn.disabled = true;
     } else if (!navigator.serial && navigator.usb) {
       log('Web Serial not natively supported. Using WebUSB polyfill for Android compatibility.', 'info');
@@ -514,6 +889,9 @@
         const idx = devices.findIndex(d => d.port === e.target);
         if (idx !== -1) {
           log(`Device ${devices[idx].name} disconnected.`, 'error');
+          if (monitorConnectedDevice === devices[idx]) {
+            monitorDisconnect();
+          }
           devices.splice(idx, 1);
           renderDeviceList();
         }
