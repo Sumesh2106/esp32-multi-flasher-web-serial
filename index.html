@@ -1,4 +1,5 @@
-//version -- 1.0.3
+//version=1.0.0
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -34,15 +35,32 @@
       font-size: 0.95rem; transition: background 0.15s, border-color 0.15s;
       white-space: nowrap;
     }
-    button:hover:not(:disabled) { background: #3a3a3a; border-color: #5a5a5a; }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
-    button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
-    button.primary:hover:not(:disabled) { background: #2b7de9; border-color: #2b7de9; }
-    button.danger { background: #c5221f; border-color: #c5221f; color: #fff; }
-    button.success { background: #0f9d58; border-color: #0f9d58; color: #fff; }
-    button.success:hover:not(:disabled) { background: #0b8043; border-color: #0b8043; }
-    button.small { padding: 0.4rem 0.8rem; font-size: 0.85rem; }
-    input[type="file"] { color: #b0b0b0; font-size: 0.9rem; }
+    button:hover:not(:disabled) {
+      background: #3a3a3a;
+      border-color: #5a5a5a;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: #1a73e8;
+      border-color: #1a73e8;
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #2b7de9;
+      border-color: #2b7de9;
+    }
+    button.danger {
+      background: #c5221f;
+      border-color: #c5221f;
+      color: #fff;
+    }
+    input[type="file"] {
+      color: #b0b0b0;
+      font-size: 0.9rem;
+    }
     #device-list {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
       gap: 1rem; margin-top: 1rem;
@@ -164,7 +182,6 @@
       pointer-events: none; transition: opacity 0.25s ease;
       z-index: 2000; box-shadow: 0 4px 20px rgba(0,0,0,0.5);
     }
-    .toast.show { opacity: 1; }
   </style>
 </head>
 <body>
@@ -198,6 +215,50 @@
 
   <div class="card" style="padding:0; background:transparent; box-shadow:none;">
     <div id="log"></div>
+  </div>
+
+  <!-- ==================== SERIAL MONITOR MODAL ==================== -->
+  <div class="modal-overlay" id="serial-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>📟 Serial Monitor</h2>
+        <div class="controls">
+          <select id="monitor-device-select">
+            <option value="">-- Select Device --</option>
+          </select>
+          <select id="monitor-baud-select">
+            <option value="9600">9600</option>
+            <option value="19200">19200</option>
+            <option value="38400">38400</option>
+            <option value="57600">57600</option>
+            <option value="115200" selected>115200</option>
+            <option value="230400">230400</option>
+            <option value="460800">460800</option>
+            <option value="921600">921600</option>
+          </select>
+          <button id="monitor-connect-btn" class="success">Connect</button>
+          <button id="monitor-clear-btn">Clear</button>
+          <button class="modal-close" id="monitor-close-btn">&times;</button>
+        </div>
+      </div>
+      <div class="monitor-terminal" id="monitor-terminal">
+        <span class="sys">Serial Monitor ready. Select a device and click Connect.</span>
+      </div>
+      <div class="monitor-input-bar">
+        <input type="text" id="monitor-input" placeholder="Type a command and press Enter..." disabled>
+        <select id="monitor-line-ending" style="background:#2b2b2b;color:#e0e0e0;border:1px solid #3a3a3a;padding:0.6rem;border-radius:8px;font-size:0.85rem;">
+          <option value="\n" selected>Newline</option>
+          <option value="\r\n">CR+LF</option>
+          <option value="\r">Carriage Return</option>
+          <option value="">None</option>
+        </select>
+        <button id="monitor-send-btn" class="primary" disabled>Send</button>
+      </div>
+      <div class="monitor-status-bar">
+        <span><span class="dot" id="monitor-status-dot"></span><span id="monitor-status-text">Disconnected</span></span>
+        <span id="monitor-stats">RX: 0 B | TX: 0 B</span>
+      </div>
+    </div>
   </div>
 
   <!-- ==================== SERIAL MONITOR MODAL ==================== -->
@@ -279,47 +340,12 @@
     const deviceListEl    = document.getElementById('device-list');
     const logEl           = document.getElementById('log');
     const deviceCountLabel= document.getElementById('device-count-label');
-    const toastEl         = document.getElementById('toast');
-
-    // ---- Serial Monitor DOM refs ----
-    const serialModal         = document.getElementById('serial-modal');
-    const monitorDeviceSelect = document.getElementById('monitor-device-select');
-    const monitorBaudSelect   = document.getElementById('monitor-baud-select');
-    const monitorConnectBtn   = document.getElementById('monitor-connect-btn');
-    const monitorCloseBtn     = document.getElementById('monitor-close-btn');
-    const monitorTerminal     = document.getElementById('monitor-terminal');
-    const monitorInput        = document.getElementById('monitor-input');
-    const monitorLineEnding   = document.getElementById('monitor-line-ending');
-    const monitorSendBtn      = document.getElementById('monitor-send-btn');
-    const monitorStatusDot    = document.getElementById('monitor-status-dot');
-    const monitorStatusText   = document.getElementById('monitor-status-text');
-    const monitorStats        = document.getElementById('monitor-stats');
-    const monitorCopyBtn      = document.getElementById('monitor-copy-btn');
-    const monitorSaveBtn      = document.getElementById('monitor-save-btn');
-    const monitorCsvBtn       = document.getElementById('monitor-csv-btn');
-    const monitorClearBtn     = document.getElementById('monitor-clear-btn');
-    const monitorLineCount    = document.getElementById('monitor-line-count');
 
     // ---- State ----
-    let firmwareData = null;
-    const devices = [];
+    let firmwareData = null;          // Uint8Array of the .bin file
+    const devices = [];               // Array of device objects
 
-    // ---- Serial Monitor State ----
-    let monitorPort = null;
-    let monitorReader = null;
-    let monitorWriter = null;
-    let monitorKeepReading = false;
-    let monitorRxBytes = 0;
-    let monitorTxBytes = 0;
-    let monitorConnectedDevice = null;
-    let monitorLineBuffer = '';
-
-    // Structured log for export. Each entry: { timestamp, direction, text }
-    let monitorLogEntries = [];
-
-    // ============================================================
-    //  Utilities
-    // ============================================================
+    // ---- Logging ----
     function log(msg, type = 'info') {
       const ts = new Date().toLocaleTimeString();
       const prefix = type === 'error' ? '❌' : type === 'success' ? '✅' : 'ℹ️';
@@ -454,6 +480,22 @@
       }
     }
 
+    function updateMonitorDeviceSelect() {
+      const currentVal = monitorDeviceSelect.value;
+      monitorDeviceSelect.innerHTML = '<option value="">-- Select Device --</option>';
+      devices.forEach((dev, idx) => {
+        if (dev.connected) {
+          const opt = document.createElement('option');
+          opt.value = idx;
+          opt.textContent = dev.name;
+          monitorDeviceSelect.appendChild(opt);
+        }
+      });
+      if (currentVal && monitorDeviceSelect.querySelector(`option[value="${currentVal}"]`)) {
+        monitorDeviceSelect.value = currentVal;
+      }
+    }
+
     // ============================================================
     //  Device add & flash
     // ============================================================
@@ -550,6 +592,7 @@
       renderDeviceList();
     }
 
+    // ---- Flash all connected devices (parallel) ----
     async function flashAll() {
       if (!firmwareData) { log('No firmware file loaded.', 'error'); return; }
       const connected = devices.filter(d => d.connected);
@@ -564,6 +607,209 @@
       flashAllBtn.disabled = false;
       updateFlashButton();
     }
+
+    // ============================================================
+    //  SERIAL MONITOR FUNCTIONS
+    // ============================================================
+
+    function monitorAppend(text, className = 'rx') {
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = text;
+      monitorTerminal.appendChild(span);
+      monitorTerminal.scrollTop = monitorTerminal.scrollHeight;
+    }
+
+    function monitorUpdateStats() {
+      monitorStats.textContent = `RX: ${monitorRxBytes} B | TX: ${monitorTxBytes} B`;
+    }
+
+    async function monitorConnect() {
+      const idx = monitorDeviceSelect.value;
+      if (idx === '') { monitorAppend('[System] Please select a device first.\n', 'err'); return; }
+      const device = devices[parseInt(idx)];
+      if (!device || !device.connected) { monitorAppend('[System] Device not connected.\n', 'err'); return; }
+
+      // If already monitoring, disconnect first
+      if (monitorPort) await monitorDisconnect();
+
+      const baud = parseInt(monitorBaudSelect.value);
+      try {
+        // The esptool Transport has already opened the port at DEFAULT_BAUD.
+        // We need to close it and reopen at the desired monitor baud.
+        // First, release the esptool transport.
+        if (device.transport) {
+          try { await device.transport.disconnect(); } catch (e) { /* ignore */ }
+        }
+        // Reopen the port at the monitor baud rate
+        await device.port.open({ baudRate: baud });
+
+        monitorPort = device.port;
+        monitorConnectedDevice = device;
+        monitorKeepReading = true;
+        monitorRxBytes = 0;
+        monitorTxBytes = 0;
+        monitorUpdateStats();
+
+        // Get writer for sending
+        monitorWriter = monitorPort.writable.getWriter();
+
+        monitorStatusDot.classList.add('on');
+        monitorStatusText.textContent = `Connected to ${device.name} @ ${baud} baud`;
+        monitorConnectBtn.textContent = 'Disconnect';
+        monitorConnectBtn.classList.remove('success');
+        monitorConnectBtn.classList.add('danger');
+        monitorInput.disabled = false;
+        monitorSendBtn.disabled = false;
+        monitorAppend(`\n[System] Connected to ${device.name} at ${baud} baud.\n`, 'sys');
+
+        // Start read loop
+        monitorReadLoop();
+
+        log(`Serial monitor connected to ${device.name} @ ${baud} baud`, 'success');
+      } catch (err) {
+        monitorAppend(`[System] Failed to connect: ${err.message}\n`, 'err');
+        log(`Serial monitor connect failed: ${err.message}`, 'error');
+      }
+    }
+
+    async function monitorReadLoop() {
+      const textDecoder = new TextDecoderStream();
+      const readableStreamClosed = monitorPort.readable.pipeTo(textDecoder.writable);
+      monitorReader = textDecoder.readable.getReader();
+
+      try {
+        while (monitorKeepReading) {
+          const { value, done } = await monitorReader.read();
+          if (done) break;
+          if (value) {
+            monitorRxBytes += new TextEncoder().encode(value).length;
+            monitorUpdateStats();
+            monitorAppend(value, 'rx');
+          }
+        }
+      } catch (err) {
+        if (monitorKeepReading) {
+          monitorAppend(`\n[System] Read error: ${err.message}\n`, 'err');
+        }
+      } finally {
+        monitorReader.releaseLock();
+        try { await readableStreamClosed; } catch (e) { /* ignore */ }
+      }
+    }
+
+    async function monitorDisconnect() {
+      monitorKeepReading = false;
+
+      // Cancel reader
+      if (monitorReader) {
+        try { await monitorReader.cancel(); } catch (e) { /* ignore */ }
+        monitorReader = null;
+      }
+
+      // Close writer
+      if (monitorWriter) {
+        try { monitorWriter.releaseLock(); } catch (e) { /* ignore */ }
+        monitorWriter = null;
+      }
+
+      // Close port
+      if (monitorPort) {
+        try { await monitorPort.close(); } catch (e) { /* ignore */ }
+        monitorPort = null;
+      }
+
+      monitorConnectedDevice = null;
+      monitorStatusDot.classList.remove('on');
+      monitorStatusText.textContent = 'Disconnected';
+      monitorConnectBtn.textContent = 'Connect';
+      monitorConnectBtn.classList.remove('danger');
+      monitorConnectBtn.classList.add('success');
+      monitorInput.disabled = true;
+      monitorSendBtn.disabled = true;
+      monitorAppend('\n[System] Disconnected.\n', 'sys');
+
+      // Reconnect the esptool transport so the device can still be used for flashing
+      const idx = monitorDeviceSelect.value;
+      if (idx !== '') {
+        const device = devices[parseInt(idx)];
+        if (device && device.connected) {
+          try {
+            device.transport = new Transport(device.port, true);
+            device.loader = new ESPLoader({
+              transport: device.transport,
+              baudrate: DEFAULT_BAUD,
+              terminal: { clean() {}, writeLine(d) { log(`[${device.name}] ${d}`); }, write(d) { log(`[${device.name}] ${d}`); } },
+              debugLogging: false,
+            });
+            await device.loader.main();
+            log(`Reconnected ${device.name} for flashing.`, 'success');
+          } catch (e) {
+            log(`Failed to reconnect ${device.name}: ${e.message}`, 'error');
+          }
+        }
+      }
+    }
+
+    async function monitorSend() {
+      const text = monitorInput.value;
+      if (!text || !monitorWriter) return;
+      const ending = monitorLineEnding.value;
+      const payload = text + ending;
+      try {
+        await monitorWriter.write(new TextEncoder().encode(payload));
+        monitorTxBytes += new TextEncoder().encode(payload).length;
+        monitorUpdateStats();
+        monitorAppend(`> ${text}\n`, 'tx');
+        monitorInput.value = '';
+      } catch (err) {
+        monitorAppend(`[System] Send error: ${err.message}\n`, 'err');
+      }
+    }
+
+    // ---- Serial Monitor event listeners ----
+    serialMonitorBtn.addEventListener('click', () => {
+      updateMonitorDeviceSelect();
+      serialModal.classList.add('active');
+      if (devices.filter(d => d.connected).length > 0) {
+        monitorDeviceSelect.selectedIndex = 1; // auto-select first connected device
+      }
+    });
+
+    monitorCloseBtn.addEventListener('click', async () => {
+      if (monitorPort) await monitorDisconnect();
+      serialModal.classList.remove('active');
+    });
+
+    serialModal.addEventListener('click', async (e) => {
+      if (e.target === serialModal) {
+        if (monitorPort) await monitorDisconnect();
+        serialModal.classList.remove('active');
+      }
+    });
+
+    monitorConnectBtn.addEventListener('click', async () => {
+      if (monitorPort) {
+        await monitorDisconnect();
+      } else {
+        await monitorConnect();
+      }
+    });
+
+    monitorClearBtn.addEventListener('click', () => {
+      monitorTerminal.innerHTML = '<span class="sys">Terminal cleared.</span>\n';
+    });
+
+    monitorSendBtn.addEventListener('click', monitorSend);
+
+    monitorInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        monitorSend();
+      }
+    });
+
+    // ============================================================
 
     // ============================================================
     //  SERIAL MONITOR
@@ -878,6 +1124,8 @@
     renderDeviceList();
     updateFlashButton();
 
+    // ---- Feature detection ----
+    // Check for native Web Serial OR WebUSB (for the polyfill)
     if (!navigator.serial && !navigator.usb) {
       log('Web Serial / WebUSB is not supported in this browser. Please use Chrome or Edge on PC, or Chrome on Android.', 'error');
       addDeviceBtn.disabled = true;
@@ -890,7 +1138,6 @@
         const idx = devices.findIndex(d => d.port === e.target);
         if (idx !== -1) {
           log(`Device ${devices[idx].name} disconnected.`, 'error');
-          if (monitorConnectedDevice === devices[idx]) monitorDisconnect();
           devices.splice(idx, 1);
           renderDeviceList();
         }
