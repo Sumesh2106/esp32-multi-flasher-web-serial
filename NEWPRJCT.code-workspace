@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "sample",
+			"path": "../../../Documents/PlatformIO/Projects/sample"
+		}
+	],
+	"settings": {
+		"liveServer.settings.multiRootWorkspaceName": "NEWPRJCT"
+	}
+}
