@@ -23,6 +23,11 @@ button:disabled,input:disabled{opacity:.45;cursor:default}
 .macros button{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:2px solid var(--c)}
 .editor{display:none;grid-template-columns:110px 1fr;gap:4px;padding:6px 8px;max-height:180px;overflow:auto}
 .editor.open{display:grid}
+.port{width:80px}
+#gate{position:fixed;inset:0;background:var(--bg);z-index:5;overflow:auto;padding:24px}
+#gate[hidden]{display:none}
+.box{max-width:380px;margin:6vh auto;display:flex;flex-direction:column;gap:10px}
+.box div{display:flex;gap:6px}.box div button:first-child{flex:1;text-align:left}
 .status{color:var(--mute);font-size:12px;padding:0 8px 8px}
 @media(max-width:700px){.term{width:100%;min-width:0;resize:vertical}}
 </style>
@@ -30,16 +35,23 @@ button:disabled,input:disabled{opacity:.45;cursor:default}
 <body>
 <header>
   <h1>Multi Serial Monitor</h1>
+  <span id="proj"></span>
+  <button id="projects">Projects</button>
+  <button id="backup">Backup</button>
+  <button id="restore">Restore</button><input type="file" id="file" accept=".json" hidden>
+  <button id="logout">Log out</button>
   <span id="count"></span>
   <button id="add">+ Add terminal</button>
 </header>
 <div id="grid"></div>
+<div id="gate" hidden><div class="box" id="box"></div></div>
 <p id="warn" class="err"></p>
 
 <template id="tpl">
 <section class="term">
   <div class="bar">
     <input class="name" aria-label="Terminal name" title="Click to rename">
+    <input class="port" placeholder="COM port" aria-label="COM port label">
     <select class="baud" aria-label="Baud rate"></select>
     <button class="connect">Connect</button>
     <button class="remove" title="Remove terminal">✕</button>
@@ -75,11 +87,23 @@ const BAUDS = [9600, 19200, 38400, 57600, 74880, 115200, 230400, 460800, 921600]
 const ENDINGS = { nl: '\n', crnl: '\r\n', cr: '\r', none: '' };
 const grid = document.getElementById('grid');
 const terms = [];
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+let session = null;
+try { session = JSON.parse(sessionStorage.getItem('ms:session')); } catch (e) {}
+const dataKey = p => `ms:${session.u}:${p}`;
+const projKey = () => `ms:${session.u}:projects`;
+let pending = null;
+function saveSoon() {
+  pending ||= setTimeout(() => { pending = null; save(); }, 1000);
+}
 
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(terms.map(t => t.cfg)));
-  } catch (e) {}
+    if (session?.p) write(dataKey(session.p), terms.map(t => t.cfg));
+  } catch (e) {
+    document.getElementById('warn').textContent = 'Browser storage is full. Take a Backup, then clear old logs.';
+  }
 }
 
 function updateHeader() {
@@ -97,7 +121,9 @@ function addTerminal(saved) {
   const el = document.getElementById('tpl').content.firstElementChild.cloneNode(true);
   const $ = s => el.querySelector(s);
   const out = $('.out'), msg = $('.msg');
-  const log = [];
+  const log = cfg.log ||= [];
+  cfg.hist ||= [];
+  let pos = cfg.hist.length;
   let port = null, reader = null, running = false, loop = null, busy = false;
   let partial = '', timer = null;
   const term = { cfg };
@@ -107,22 +133,28 @@ function addTerminal(saved) {
   el.style.width = cfg.w;
   el.style.height = cfg.h;
 
-  function add(dir, text) {
-    const d = new Date();
-    const time = d.toLocaleTimeString('en-GB') + '.' + String(d.getMilliseconds()).padStart(3, '0');
-    log.push({ time: `${d.toLocaleDateString('en-CA')} ${time}`, dir, text });
+  function draw(e) {
     const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 30;
     const row = document.createElement('div');
-    row.className = dir.toLowerCase();
+    row.className = e.dir.toLowerCase();
     const ts = document.createElement('span');
     ts.className = 't';
-    ts.textContent = `[${time}] `;
+    ts.textContent = `[${e.time.split(' ')[1]}] `;
     ts.hidden = !$('.stamp').checked;
-    row.append(ts, (dir === 'TX' ? '> ' : '') + (text || ' '));
+    row.append(ts, (e.dir === 'TX' ? '> ' : '') + (e.text || ' '));
     out.append(row);
-    if (out.childElementCount > 2000) out.firstChild.remove();
-    if (log.length > 20000) log.shift();
+    if (out.childElementCount > 1000) out.firstChild.remove();
     if (atBottom) out.scrollTop = out.scrollHeight;
+  }
+
+  function add(dir, text) {
+    const d = new Date();
+    const time = `${d.toLocaleDateString('en-CA')} ${d.toLocaleTimeString('en-GB')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+    const e = { time, dir, text };
+    log.push(e);
+    if (log.length > 1000) log.shift();
+    draw(e);
+    saveSoon();
   }
 
   function flush() {
@@ -148,7 +180,7 @@ function addTerminal(saved) {
     if (info.usbVendorId) {
       id = ` (USB ${info.usbVendorId.toString(16)}:${info.usbProductId.toString(16)})`;
     }
-    $('.status').textContent = on ? `Connected at ${cfg.baud} baud${id}` : 'Disconnected';
+    $('.status').textContent = on ? `Connected ${cfg.port || ''} at ${cfg.baud} baud${id}` : 'Disconnected';
   }
 
   async function readLoop(p) {
@@ -276,7 +308,7 @@ function addTerminal(saved) {
       add('ERR', `Reset failed: ${e.message}`);
     }
   };
-  $('.clear').onclick = () => { log.length = 0; out.replaceChildren(); };
+  $('.clear').onclick = () => { log.length = 0; out.replaceChildren(); save(); };
   $('.copy').onclick = () => navigator.clipboard.writeText(plain())
     .then(() => add('SYS', 'Log copied'))
     .catch(e => add('ERR', `Copy failed: ${e.message}`));
@@ -284,11 +316,31 @@ function addTerminal(saved) {
   $('.csv').onclick = () => download('csv', '\uFEFFTimestamp,Direction,Data\n' +
     log.map(e => [e.time, e.dir, e.text].map(quote).join(',')).join('\n'));
   $('.stamp').onchange = e => out.querySelectorAll('.t').forEach(s => s.hidden = !e.target.checked);
-  $('.sendbtn').onclick = () => { if (msg.value) { send(msg.value); msg.value = ''; } };
-  msg.onkeydown = e => { if (e.key === 'Enter') $('.sendbtn').click(); };
+  $('.port').value = cfg.port || '';
+  $('.port').oninput = e => { cfg.port = e.target.value; save(); };
+  $('.sendbtn').onclick = () => {
+    const v = msg.value;
+    if (!v) return;
+    if (cfg.hist.at(-1) !== v) cfg.hist.push(v);
+    if (cfg.hist.length > 100) cfg.hist.shift();
+    pos = cfg.hist.length;
+    msg.value = '';
+    send(v);
+    save();
+  };
+  msg.onkeydown = e => {
+    if (e.key === 'Enter') $('.sendbtn').click();
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      pos = Math.max(0, Math.min(cfg.hist.length, pos + (e.key === 'ArrowUp' ? -1 : 1)));
+      msg.value = cfg.hist[pos] || '';
+    }
+  };
   $('.edit').onclick = () => $('.editor').classList.toggle('open');
 
   grid.append(el);
+  log.forEach(draw);
+  requestAnimationFrame(() => out.scrollTop = out.scrollHeight);
   // Remember the size only after the user drags the corner
   el.addEventListener('pointerup', () => {
     if (el.style.width !== cfg.w || el.style.height !== cfg.h) {
@@ -303,10 +355,118 @@ function addTerminal(saved) {
 
 document.getElementById('add').onclick = () => addTerminal();
 
-let stored = [];
-try { stored = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
-if (stored.length) stored.slice(0, MAX).forEach(addTerminal);
-else addTerminal();
+const byId = id => document.getElementById(id);
+const make = (tag, props) => Object.assign(document.createElement(tag), props);
+const button = (text, onclick) => make('button', { textContent: text, onclick });
+
+function go(next) {
+  save();
+  session = null; // stops the old page saving over the new one
+  if (next) sessionStorage.setItem('ms:session', JSON.stringify(next));
+  else sessionStorage.removeItem('ms:session');
+  location.reload();
+}
+
+async function hash(password, salt) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 100000 }, key, 256);
+  return Array.from(new Uint8Array(bits)).join('.');
+}
+
+function showLogin() {
+  const id = make('input', { placeholder: 'Login ID' });
+  const pw = make('input', { placeholder: 'Password', type: 'password' });
+  const msg = make('span', { className: 'err' });
+  async function enter(create) {
+    const u = id.value.trim().toLowerCase();
+    const users = read('ms:users', {});
+    if (!u || !pw.value || u === 'guest') return msg.textContent = 'Enter a login ID and password. "guest" is reserved.';
+    if (create) {
+      if (users[u]) return msg.textContent = 'That ID already exists. Press Log in.';
+      const salt = crypto.randomUUID();
+      users[u] = { salt, hash: await hash(pw.value, salt) };
+      write('ms:users', users);
+    } else if (!users[u] || users[u].hash !== await hash(pw.value, users[u].salt)) {
+      return msg.textContent = 'Wrong ID or password.';
+    }
+    go({ u, p: null });
+  }
+  pw.onkeydown = e => { if (e.key === 'Enter') enter(false); };
+  byId('box').replaceChildren(make('h1', { textContent: 'Multi Serial Monitor' }), id, pw, msg,
+    button('Log in', () => enter(false)), button('Create account', () => enter(true)),
+    button('Skip, open the monitor', () => go({ u: 'guest', p: 'default' })));
+  byId('gate').hidden = false;
+}
+
+function showProjects() {
+  const list = read(projKey(), []);
+  const name = make('input', { placeholder: 'Project name' });
+  const desc = make('input', { placeholder: 'Description (optional)' });
+  const rows = list.map(pr => {
+    const row = make('div', {});
+    row.append(
+      button(pr.desc ? `${pr.name}: ${pr.desc}` : pr.name, () => go({ u: session.u, p: pr.id })),
+      button('Delete', () => {
+        if (!confirm(`Delete project "${pr.name}" and its logs?`)) return;
+        write(projKey(), list.filter(x => x.id !== pr.id));
+        localStorage.removeItem(dataKey(pr.id));
+        if (session.p === pr.id) session.p = null, go({ u: session.u, p: null });
+        else showProjects();
+      }));
+    return row;
+  });
+  byId('box').replaceChildren(make('h1', { textContent: 'Projects' }), ...rows, name, desc,
+    button('Create project', () => {
+      if (!name.value.trim()) return name.focus();
+      const pr = { id: crypto.randomUUID(), name: name.value.trim(), desc: desc.value.trim() };
+      write(projKey(), [...list, pr]);
+      go({ u: session.u, p: pr.id });
+    }),
+    button('Skip, open the monitor', () => go({ u: session.u, p: 'default' })));
+  byId('gate').hidden = false;
+}
+
+byId('projects').onclick = showProjects;
+byId('logout').onclick = () => go(null);
+byId('backup').onclick = () => {
+  save();
+  const projects = read(projKey(), []);
+  const data = {};
+  ['default', ...projects.map(p => p.id)].forEach(p => data[p] = read(dataKey(p), []));
+  const a = make('a', { download: `serial-backup-${new Date().toLocaleDateString('en-CA')}.json` });
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ projects, data })]));
+  a.click();
+};
+byId('restore').onclick = () => byId('file').click();
+byId('file').onchange = async e => {
+  try {
+    const { projects, data } = JSON.parse(await e.target.files[0].text());
+    if (!confirm('Restore this backup? Projects with the same ID are overwritten.')) return;
+    const keep = read(projKey(), []).filter(p => !projects.some(x => x.id === p.id));
+    write(projKey(), [...keep, ...projects]);
+    Object.entries(data).forEach(([p, v]) => write(dataKey(p), v));
+    const next = { u: session.u, p: session.p };
+    session = null;
+    sessionStorage.setItem('ms:session', JSON.stringify(next));
+    location.reload();
+  } catch (err) {
+    alert('Could not restore that file.');
+  }
+};
+window.addEventListener('pagehide', save);
+
+if (!session) showLogin();
+else if (!session.p) showProjects();
+else {
+  const pr = read(projKey(), []).find(p => p.id === session.p);
+  byId('proj').textContent = `${session.u} / ${pr ? pr.name : 'Quick session'}`;
+  let stored = read(dataKey(session.p), null);
+  if (!stored && session.u === 'guest') stored = read(KEY, null); // data from the earlier version
+  if (stored?.length) stored.slice(0, MAX).forEach(addTerminal);
+  else addTerminal();
+}
 
 if (!('serial' in navigator)) {
   document.getElementById('warn').textContent =
